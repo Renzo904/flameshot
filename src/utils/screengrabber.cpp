@@ -137,6 +137,7 @@ void ScreenGrabber::freeDesktopPortal(bool& ok, QPixmap& res)
     }
 #endif
 }
+
 QPixmap ScreenGrabber::grabEntireDesktop(bool& ok)
 {
     ok = true;
@@ -204,31 +205,91 @@ QPixmap ScreenGrabber::grabEntireDesktop(bool& ok)
     }
 #endif
 #if defined(Q_OS_LINUX) || defined(Q_OS_UNIX) || defined(Q_OS_WIN)
-    QRect geometry = desktopGeometry();
+
+    const QList<QScreen*> screens = QGuiApplication::screens();
+
+    // Determine the bounding rect in PHYSICAL coords
+    QRect physBounding;
+    struct ScreenInfo
+    {
+        QScreen* screen;
+        QRect physGeometry;
+        QPixmap shot;
+    };
+    QVector<ScreenInfo> data;
+
+    for (QScreen* s : screens) {
+        qreal scale = s->devicePixelRatio();
+        QRect g = s->geometry(); 
+
+        QPixmap shot = s->grabWindow(0); 
+        
+        // Physical geometry = logical * scale
+        QRect phys(g.x(),
+                   g.y(),
+            
+                   g.width() * scale,
+                   g.height() * scale);
+
+        physBounding = physBounding.united(phys);
+        data.append({ s, phys, shot });
+    }
+    
+    // Create final image
+    QPixmap result(desktopGeometry().size());
+    result.fill(Qt::black);
+
+    QPainter p(&result);
+
+    // Paint each screenshot at its physical position
+    for (const auto& entry : data) {
+        QRect pos(entry.physGeometry.topLeft() - physBounding.topLeft(), QSize(entry.physGeometry.width(), entry.physGeometry.height()));
+        p.drawPixmap(pos, entry.shot);
+    }
+
+    p.end();
+    return result;
+
+    /* QRect geometry = desktopGeometry();
 
     // Qt6 fix: Create a composite image from all screens to handle
     // multi-monitor setups where screens have different positions/heights.
     // This fixes the dual monitor offset bug and handles edge cases where
     // the desktop bounding box includes virtual space.
+    QScreen* primaryScreen = QGuiApplication::primaryScreen();
+    QRect r = primaryScreen->geometry();
     QPixmap desktop(geometry.size());
     desktop.fill(Qt::black); // Fill with black background
 
     QPainter painter(&desktop);
     for (QScreen* screen : QGuiApplication::screens()) {
-        QRect screenGeom = screen->geometry();
-        QPixmap screenCapture = screen->grabWindow(
-          wid, 0, 0, screenGeom.width(), screenGeom.height());
-
+        QRect screenGeom = screen->virtualGeometry();
+        auto asd = screen->devicePixelRatio();
+        
+        QPixmap screenCapture = screen->grabWindow(wid,
+                             0,
+                             0,
+                             screenGeom.width(),
+                             screenGeom.height());
+        screenCapture.setDevicePixelRatio(1);
+        
         // Calculate position relative to desktop top-left
-        QPoint relativePos = screenGeom.topLeft() - geometry.topLeft();
+        QPoint relativePos = screenGeom.topLeft() -
+                             geometry.topLeft();
         painter.drawPixmap(relativePos, screenCapture);
     }
     painter.end();
 
     // Set device pixel ratio based on the primary screen
-    desktop.setDevicePixelRatio(
-      QApplication::primaryScreen()->devicePixelRatio());
-    return desktop;
+    //desktop.setDevicePixelRatio(QApplication::primaryScreen()->devicePixelRatio());
+
+    /* desktop =
+      primaryScreen->grabWindow(wid,
+                                -r.x() / primaryScreen->devicePixelRatio(),
+                                -r.y() / primaryScreen->devicePixelRatio(),
+                                geometry.width(),
+                                geometry.height());
+    return desktop;*/
 #endif
 }
 
@@ -275,13 +336,15 @@ QPixmap ScreenGrabber::grabScreen(QScreen* screen, bool& ok)
 QRect ScreenGrabber::desktopGeometry()
 {
     QRect geometry;
-
     for (QScreen* const screen : QGuiApplication::screens()) {
         QRect scrRect = screen->geometry();
-        // Qt6 fix: Don't divide by devicePixelRatio for multi-monitor setups
-        // This was causing coordinate offset issues in dual monitor
-        // configurations
-        geometry = geometry.united(scrRect);
+
+        qreal dpr = screen->devicePixelRatio();
+        QRect phys(scrRect.x(),
+                   scrRect.y(),
+                   scrRect.width() * dpr,
+                   scrRect.height() * dpr);
+        geometry = geometry.united(phys);
     }
     return geometry;
 }
