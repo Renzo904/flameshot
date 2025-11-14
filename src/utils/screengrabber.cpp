@@ -215,7 +215,47 @@ QPixmap ScreenGrabber::grabEntireDesktop(bool& ok)
     }
 #endif
 #if defined(Q_OS_LINUX) || defined(Q_OS_UNIX) || defined(Q_OS_WIN)
-    QRect geometry = desktopGeometry();
+
+    const QList<QScreen*> screens = QGuiApplication::screens();
+
+    QRect physBounding = desktopGeometry();
+    struct ScreenInfo
+    {
+        QScreen* screen;
+        QRect physGeometry;
+        QPixmap shot;
+    };
+    QVector<ScreenInfo> data;
+
+    
+    QPixmap desktop(physBounding.size());
+    desktop.fill(Qt::black); // Fill with black background
+    QPainter painter(&desktop);
+
+    for (QScreen* s : screens) {
+        qreal scale = s->devicePixelRatio();
+        QRect screenGeom = s->geometry(); 
+
+        QPixmap shot = s->grabWindow(0); 
+        
+        
+        QRect phys(screenGeom.x(),
+                   screenGeom.y(),
+            
+                   screenGeom.width() * scale,
+                   screenGeom.height() * scale);
+
+        QRect pos(
+          phys.topLeft() - physBounding.topLeft(),
+                  QSize(phys.width(), phys.height()));
+        painter.drawPixmap(pos, shot);
+        data.append({ s, phys, shot });
+    }
+
+    painter.end();
+    return desktop;
+
+    /* QRect geometry = desktopGeometry();
 
     // Qt6 fix: Create a composite image from all screens to handle
     // multi-monitor setups where screens have different positions/heights.
@@ -225,13 +265,36 @@ QPixmap ScreenGrabber::grabEntireDesktop(bool& ok)
     QRect r = primaryScreen->geometry();
     QPixmap desktop(geometry.size());
     desktop.fill(Qt::black); // Fill with black background
-    desktop =
+
+    QPainter painter(&desktop);
+    for (QScreen* screen : QGuiApplication::screens()) {
+        QRect screenGeom = screen->virtualGeometry();
+        auto asd = screen->devicePixelRatio();
+        
+        QPixmap screenCapture = screen->grabWindow(wid,
+                             0,
+                             0,
+                             screenGeom.width(),
+                             screenGeom.height());
+        screenCapture.setDevicePixelRatio(1);
+        
+        // Calculate position relative to desktop top-left
+        QPoint relativePos = screenGeom.topLeft() -
+                             geometry.topLeft();
+        painter.drawPixmap(relativePos, screenCapture);
+    }
+    painter.end();
+
+    // Set device pixel ratio based on the primary screen
+    //desktop.setDevicePixelRatio(QApplication::primaryScreen()->devicePixelRatio());
+
+    /* desktop =
       primaryScreen->grabWindow(wid,
                                 -r.x() / primaryScreen->devicePixelRatio(),
                                 -r.y() / primaryScreen->devicePixelRatio(),
                                 geometry.width(),
                                 geometry.height());
-    return desktop;
+    return desktop;*/
 #endif
 }
 
@@ -278,16 +341,15 @@ QPixmap ScreenGrabber::grabScreen(QScreen* screen, bool& ok)
 QRect ScreenGrabber::desktopGeometry()
 {
     QRect geometry;
-
     for (QScreen* const screen : QGuiApplication::screens()) {
         QRect scrRect = screen->geometry();
-        // Qt6 fix: Don't divide by devicePixelRatio for multi-monitor setups
-        // This was causing coordinate offset issues in dual monitor
-        // configurations
-        // But it still has a screen position in real pixels, not logical ones
+
         qreal dpr = screen->devicePixelRatio();
-        scrRect.moveTo(QPointF(scrRect.x() / dpr, scrRect.y() / dpr).toPoint());
-        geometry = geometry.united(scrRect);
+        QRect phys(scrRect.x(),
+                   scrRect.y(),
+                   scrRect.width() * dpr,
+                   scrRect.height() * dpr);
+        geometry = geometry.united(phys);
     }
     return geometry;
 }

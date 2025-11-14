@@ -133,7 +133,14 @@ CaptureWidget::CaptureWidget(const CaptureRequest& req,
             }
         }
         move(topLeft);
-        resize(pixmap().size());
+        // Let's check which screen is using the window to set their scale, that is generally 
+        // the screen containing the center of the window, fallback to primary screen if the center is out of bounds
+        QRect center(topLeft, pixmap().size());
+        QScreen* mainScreen = QGuiApplication::screenAt(center.center());
+        if (!mainScreen) {
+            mainScreen = QGuiApplication::primaryScreen();
+        }
+        resize(pixmap().size() * mainScreen->devicePixelRatio());    
 #elif defined(Q_OS_MACOS)
         // Emulate fullscreen mode
         //        setWindowFlags(Qt::WindowStaysOnTopHint |
@@ -193,8 +200,9 @@ CaptureWidget::CaptureWidget(const CaptureRequest& req,
         // LINUX & WINDOWS
         for (QScreen* const screen : QGuiApplication::screens()) {
             QRect r = screen->geometry();
-            r.moveTo(r.x() / screen->devicePixelRatio(),
-                     r.y() / screen->devicePixelRatio());
+            r.moveTo(r.x(),
+                     r.y());
+            r.setSize(r.size() * screen->devicePixelRatio());
             r.moveTo(r.topLeft() - topLeftOffset);
             areas.append(r);
         }
